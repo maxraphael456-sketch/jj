@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, MailCheck, ShieldCheck, Sparkles, UserPlus } from 'lucide-react'
+import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, MailCheck, ShieldCheck, UserPlus } from 'lucide-react'
 import { AuthLayout } from '@/components/layout/AuthLayout'
 import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
@@ -10,7 +10,7 @@ import { useAuth } from '@/features/auth/AuthProvider'
 export default function JoinPage() {
   const [params] = useSearchParams()
   const token = params.get('token')?.trim() ?? ''
-  const { invitationPreview, signUpWithInvite, mode, status } = useAuth()
+  const { invitationPreview, signUpWithInvite, status } = useAuth()
   const navigate = useNavigate()
 
   const [preview, setPreview] = useState<{ email: string; workspaceName: string } | null>(null)
@@ -98,18 +98,6 @@ export default function JoinPage() {
           <div className="flex flex-col items-center py-16">
             <span className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--accent)] border-t-transparent" />
             <p className="mt-3 text-[12px] text-sub">Checking your invitation…</p>
-          </div>
-        ) : mode === 'demo' ? (
-          <div>
-            <Sparkles className="mb-4 h-6 w-6 text-warning" />
-            <h2 className="text-[25px] font-semibold tracking-[-0.03em] text-ink">Invitations need the cloud workspace.</h2>
-            <p className="mt-3 text-[12.5px] leading-6 text-sub">
-              This build is running in local demo mode, where the two members already exist. Configure Supabase and
-              deploy the migration to use real, invitation-only account creation.
-            </p>
-            <Button variant="secondary" className="mt-6" onClick={() => navigate('/login')}>
-              Return to the demo
-            </Button>
           </div>
         ) : invalid ? (
           <div>

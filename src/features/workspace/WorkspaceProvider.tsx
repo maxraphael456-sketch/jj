@@ -19,8 +19,9 @@ interface WorkspaceContextValue {
   profileById: (id: string | null | undefined) => Profile | null
   loading: boolean
   accessDenied: boolean
+  /** No workspace exists yet, so the signed-in user can claim it. */
+  setupRequired: boolean
   error: string | null
-  mode: 'demo' | 'cloud'
   refresh: (silent?: boolean) => Promise<void>
   presence: Record<string, boolean>
   partnerOnline: boolean
@@ -33,10 +34,11 @@ interface WorkspaceContextValue {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const { user, status } = useAuth()
+  const { user, status, workspaceExists } = useAuth()
   const [data, setData] = useState<WorkspaceData | null>(null)
   const [loading, setLoading] = useState(true)
   const [accessDenied, setAccessDenied] = useState(false)
+  const [setupRequired, setSetupRequired] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [presence, setPresence] = useState<Record<string, boolean>>({})
   const [partnerTyping, setPartnerTyping] = useState(false)
@@ -56,9 +58,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setData(next)
         setError(null)
         setAccessDenied(false)
+        setSetupRequired(false)
       } catch (err) {
         if (err instanceof WorkspaceAccessError) {
-          setAccessDenied(true)
+          const exists = await workspaceExists().catch(() => true)
+          setSetupRequired(!exists)
+          setAccessDenied(exists)
         } else {
           setError(err instanceof Error ? err.message : 'Unable to load your workspace.')
         }
@@ -67,7 +72,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setLoading(false)
       }
     },
-    [user],
+    [user, workspaceExists],
   )
 
   useEffect(() => {
@@ -160,8 +165,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       profileById,
       loading,
       accessDenied,
+      setupRequired,
       error,
-      mode: adapter.mode,
       refresh,
       presence,
       partnerOnline,
@@ -177,6 +182,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       profileById,
       loading,
       accessDenied,
+      setupRequired,
       error,
       refresh,
       presence,

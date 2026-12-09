@@ -22,4 +22,3 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   : null
 
 export const supabaseUrl = url ?? ''
-export const APP_MODE = isSupabaseConfigured ? 'cloud' : 'demo'

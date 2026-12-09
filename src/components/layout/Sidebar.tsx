@@ -1,6 +1,8 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, LogOut, Settings, Sparkles } from 'lucide-react'
+import { Bot } from 'lucide-react'
 import { Avatar } from '@/components/ui/Avatar'
+import { agentIsLive } from '@/lib/mentions'
 import { Logo, Monogram } from '@/components/ui/Logo'
 import { NAV_ITEMS, SETTINGS_ITEM } from '@/lib/navigation'
 import { useWorkspace } from '@/features/workspace/WorkspaceProvider'
@@ -19,7 +21,8 @@ export function Sidebar({
   onNavigate?: () => void
   mobile?: boolean
 }) {
-  const { data, viewer, partner, partnerOnline, unreadMessages, mode } = useWorkspace()
+  const { data, viewer, partner, partnerOnline, unreadMessages } = useWorkspace()
+  const agents = data?.agents ?? []
   const { signOut } = useAuth()
   const navigate = useNavigate()
 
@@ -67,14 +70,9 @@ export function Sidebar({
             <p className="truncate text-[12.5px] font-medium text-ink">{data?.workspace.name ?? 'J&J Studio'}</p>
             <p className="flex items-center gap-1.5 text-[10.5px] text-muted">
               <span className={cn('h-1.5 w-1.5 rounded-full', partnerOnline ? 'bg-success' : 'bg-muted')} />
-              Private · 2 members
+              Private · {data?.members.length ?? 1} of 2 members
             </p>
           </div>
-          {mode === 'demo' && (
-            <span className="rounded-full border border-warning/25 bg-warning/10 px-1.5 py-0.5 text-[8.5px] font-semibold uppercase tracking-wide text-warning">
-              Demo
-            </span>
-          )}
         </div>
       )}
 
@@ -146,6 +144,48 @@ export function Sidebar({
           <SETTINGS_ITEM.icon className="h-[16px] w-[16px] text-muted" strokeWidth={1.8} />
           {!collapsed && <span>Settings</span>}
         </NavLink>
+
+        {agents.length > 0 && (
+          <>
+            <p className={cn('mb-2 mt-4 px-2.5 text-[9.5px] font-semibold uppercase tracking-[0.17em] text-muted', collapsed && 'sr-only')}>
+              Agents
+            </p>
+            <div className="space-y-0.5">
+              {agents.map((agent) => {
+                const live = agentIsLive(agent)
+                return (
+                  <NavLink
+                    key={agent.id}
+                    to="/settings?section=agents"
+                    onClick={onNavigate}
+                    title={collapsed ? `@${agent.handle}` : undefined}
+                    className={cn(
+                      'flex items-center rounded-[11px] text-[12.5px] transition-colors',
+                      collapsed && !mobile ? 'h-10 justify-center' : 'h-9 gap-2.5 px-2.5',
+                      'text-sub hover:bg-white/[0.045] hover:text-ink',
+                    )}
+                  >
+                    <span className="relative flex h-[16px] w-[16px] shrink-0 items-center justify-center">
+                      <Bot className="h-[15px] w-[15px] text-muted" strokeWidth={1.8} />
+                      <span
+                        className={cn(
+                          'absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full ring-2 ring-void',
+                          live ? 'bg-success' : 'bg-muted',
+                        )}
+                      />
+                    </span>
+                    {!collapsed && (
+                      <span className="min-w-0 flex-1 truncate">
+                        {agent.name}
+                        <span className="ml-1 text-[10px] text-muted">@{agent.handle}</span>
+                      </span>
+                    )}
+                  </NavLink>
+                )
+              })}
+            </div>
+          </>
+        )}
 
         {!collapsed && (
           <div className="mt-5 rounded-[14px] border border-white/[0.06] bg-gradient-to-br from-[rgba(var(--accent-rgb),0.09)] to-transparent p-3">

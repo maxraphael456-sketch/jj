@@ -1,0 +1,10 @@
+# The agents function authenticates both callers itself: members with their
+# Supabase JWT, agents with a hashed bridge token. Gateway JWT verification is
+# off so a bridge token can reach the handler; every action still fails closed.
+project_id = "jj"
+
+[functions.github]
+verify_jwt = true
+
+[functions.agents]
+verify_jwt = false

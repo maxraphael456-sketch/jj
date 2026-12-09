@@ -2,6 +2,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, HashRouter } from 'react-router-dom'
 import App from './App'
+import { ConfigRequired } from './components/layout/ConfigRequired'
+import { isSupabaseConfigured } from './lib/supabase'
 import './index.css'
 
 // GitHub Pages cannot rewrite deep links to index.html. On project pages we
@@ -12,8 +14,12 @@ const Router = window.location.hostname.endsWith('github.io') ? HashRouter : Bro
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Router>
-      <App />
-    </Router>
+    {isSupabaseConfigured ? (
+      <Router>
+        <App />
+      </Router>
+    ) : (
+      <ConfigRequired />
+    )}
   </StrictMode>,
 )

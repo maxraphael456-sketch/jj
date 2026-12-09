@@ -7,6 +7,8 @@ import { useWorkspace } from '@/features/workspace/WorkspaceProvider'
 import { useActions } from '@/features/workspace/useActions'
 import { useToast } from '@/components/ui/Toast'
 import { PRIORITIES, PRIORITY_LABEL, TASK_STATUS_LABEL, TASK_STATUSES } from '@/lib/constants'
+import { AGENT_KIND_LABEL, assigneeAgentFromMentions } from '@/lib/mentions'
+import { assigneeValue, parseAssigneeValue } from '@/lib/assignee'
 import type { Task, TaskPriority, TaskStatus } from '@/types/models'
 
 function localInput(iso: string | null | undefined) {
@@ -31,6 +33,7 @@ export function TaskFormModal({
   defaultStatus?: TaskStatus
 }) {
   const { data, viewer, partner } = useWorkspace()
+  const agents = data?.agents ?? []
   const actions = useActions()
   const toast = useToast()
   const [title, setTitle] = useState('')
@@ -38,7 +41,8 @@ export function TaskFormModal({
   const [projectId, setProjectId] = useState<string | null>(null)
   const [status, setStatus] = useState<TaskStatus>('todo')
   const [priority, setPriority] = useState<TaskPriority>('medium')
-  const [assigneeId, setAssigneeId] = useState<string | null>(null)
+  /** Either a profile id or `agent:<id>`. */
+  const [assignee, setAssignee] = useState<string>('')
   const [dueDate, setDueDate] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -50,7 +54,7 @@ export function TaskFormModal({
     setProjectId(task?.projectId ?? defaultProjectId ?? null)
     setStatus(task?.status ?? defaultStatus ?? 'todo')
     setPriority(task?.priority ?? 'medium')
-    setAssigneeId(task?.assigneeId ?? null)
+    setAssignee(assigneeValue(task ?? null))
     setDueDate(localInput(task?.dueDate))
     setError(null)
   }, [open, task, defaultProjectId, defaultStatus])
@@ -62,6 +66,14 @@ export function TaskFormModal({
     setLoading(true)
     try {
       const due = dueDate ? new Date(`${dueDate}T17:00:00`).toISOString() : null
+      const explicit = parseAssigneeValue(assignee)
+      // Typing @agent in the title or description assigns it, unless one was picked.
+      const mentioned = explicit.assigneeAgentId
+        ? null
+        : assigneeAgentFromMentions(`${title} ${description}`, agents)
+      const assignment = mentioned
+        ? { assigneeId: null, assigneeAgentId: mentioned }
+        : explicit
       if (task) {
         await actions.updateTask(task, {
           title,
@@ -69,12 +81,12 @@ export function TaskFormModal({
           projectId,
           status,
           priority,
-          assigneeId,
+          ...assignment,
           dueDate: due,
         })
         toast.success('Task updated')
       } else {
-        await actions.createTask({ title, description, projectId, status, priority, assigneeId, dueDate: due })
+        await actions.createTask({ title, description, projectId, status, priority, ...assignment, dueDate: due })
         toast.success('Task created')
       }
       onClose()
@@ -141,8 +153,8 @@ export function TaskFormModal({
           <Field label="Assignee" htmlFor="task-assignee">
             <Select
               id="task-assignee"
-              value={assigneeId ?? ''}
-              onChange={(event) => setAssigneeId(event.target.value || null)}
+              value={assignee}
+              onChange={(event) => setAssignee(event.target.value)}
             >
               <option value="">Unassigned</option>
               {[viewer, partner].filter(Boolean).map((profile) => (
@@ -151,6 +163,15 @@ export function TaskFormModal({
                   {profile!.id === viewer?.id ? ' (you)' : ''}
                 </option>
               ))}
+              {agents.length > 0 && (
+                <optgroup label="Agents">
+                  {agents.map((agent) => (
+                    <option key={agent.id} value={`agent:${agent.id}`}>
+                      {agent.name} (@{agent.handle}) · {AGENT_KIND_LABEL[agent.kind]}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </Select>
           </Field>
           <Field label="Status" htmlFor="task-status">

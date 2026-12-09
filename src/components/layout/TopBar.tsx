@@ -10,7 +10,7 @@ import { pageMeta } from '@/lib/navigation'
 import { useEffect, useState } from 'react'
 
 export function TopBar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
-  const { data, viewer, partnerOnline, partner, mode } = useWorkspace()
+  const { data, viewer, partnerOnline, partner } = useWorkspace()
   const { signOut, user } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
@@ -76,13 +76,6 @@ export function TopBar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
           >
             <Search className="h-[17px] w-[17px]" />
           </button>
-
-          {mode === 'demo' && (
-            <span className="hidden items-center gap-1 rounded-full border border-warning/20 bg-warning/[0.08] px-2 py-1 text-[9.5px] font-medium text-warning lg:flex">
-              <Sparkles className="h-2.5 w-2.5" />
-              Local demo
-            </span>
-          )}
 
           <NotificationsMenu />
 

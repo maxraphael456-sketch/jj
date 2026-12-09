@@ -29,7 +29,7 @@ import { cn, formatTime, friendlyDueDate, isOverdue, relativeTime, truncate } fr
 import { PROJECT_STATUS_LABEL, PROJECT_STATUS_TONE } from '@/lib/constants'
 
 export default function HomePage() {
-  const { data, viewer, partner, partnerOnline, profileById, unreadMessages, mode } = useWorkspace()
+  const { data, viewer, partner, partnerOnline, profileById, unreadMessages } = useWorkspace()
   const navigate = useNavigate()
 
   const greeting = useMemo(() => {
@@ -164,8 +164,8 @@ export default function HomePage() {
               </div>
             ))}
             <div className="flex items-center gap-2 px-1 text-[10px] text-muted">
-              <span className={cn('h-1.5 w-1.5 rounded-full', mode === 'cloud' ? 'bg-success' : 'bg-warning')} />
-              {mode === 'cloud' ? 'Cloud sync active' : 'Local demo · data stays in this browser'}
+              <span className="h-1.5 w-1.5 rounded-full bg-success" />
+              Synced with the workspace database
             </div>
           </div>
         </div>

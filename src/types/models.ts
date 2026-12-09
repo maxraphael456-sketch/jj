@@ -106,6 +106,8 @@ export interface Task {
   status: TaskStatus
   priority: TaskPriority
   assigneeId: ID | null
+  /** Set when the task is assigned to a connected agent. */
+  assigneeAgentId: ID | null
   dueDate: string | null
   position: number
   createdBy: ID
@@ -133,7 +135,10 @@ export interface Message {
   id: ID
   conversationId: ID
   workspaceId: ID
-  senderId: ID
+  /** Null when an agent authored the message. */
+  senderId: ID | null
+  /** Set when an agent authored the message. */
+  agentId: ID | null
   body: string
   replyToId: ID | null
   editedAt: string | null
@@ -214,6 +219,7 @@ export type NotificationType =
   | 'github'
   | 'calendar'
   | 'snippet'
+  | 'agent'
 
 export interface AppNotification {
   id: ID
@@ -267,6 +273,38 @@ export interface GithubConnection {
   connectedAt: string
 }
 
+export type AgentKind = 'claude_code' | 'codex' | 'opencode' | 'antigravity' | 'elara' | 'custom'
+
+export type AgentStatus = 'online' | 'idle' | 'offline'
+
+/**
+ * A connected coding agent. It is a workspace participant with its own name,
+ * handle and account: it authors messages as itself and takes tasks assigned
+ * by @mention. `ownerId` is the member who connected it.
+ */
+export interface Agent {
+  id: ID
+  workspaceId: ID
+  ownerId: ID
+  name: string
+  handle: string
+  kind: AgentKind
+  description: string
+  status: AgentStatus
+  lastSeenAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AgentToken {
+  id: ID
+  agentId: ID
+  label: string
+  createdAt: string
+  lastUsedAt: string | null
+  revokedAt: string | null
+}
+
 export interface Note {
   id: ID
   workspaceId: ID
@@ -313,6 +351,7 @@ export interface WorkspaceData {
   activity: ActivityLog[]
   repositories: Repository[]
   connections: GithubConnection[]
+  agents: Agent[]
   notes: Note[]
   comments: ProjectComment[]
 }
@@ -340,6 +379,7 @@ export type CollectionName =
   | 'activity'
   | 'repositories'
   | 'connections'
+  | 'agents'
   | 'notes'
   | 'comments'
   | 'workspaces'

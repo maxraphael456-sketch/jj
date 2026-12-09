@@ -19,6 +19,7 @@ export const TABLE_MAP: Record<CollectionName, string> = {
   activity: 'activity_logs',
   repositories: 'repositories',
   connections: 'github_connections',
+  agents: 'agents',
   notes: 'notes',
   comments: 'project_comments',
   workspaces: 'workspaces',

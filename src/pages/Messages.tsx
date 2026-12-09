@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   MessageSquare,
   MoreHorizontal,
+  Bot,
   Paperclip,
   Reply,
   Search,
@@ -30,7 +31,14 @@ import { useActions } from '@/features/workspace/useActions'
 import { useToast } from '@/components/ui/Toast'
 import { cn, formatBytes, formatTime, relativeTime } from '@/lib/utils'
 import { validateFile } from '@/services/files'
-import type { Message, MessageAttachment } from '@/types/models'
+import {
+  applyMention,
+  mentionParts,
+  mentionQueryAt,
+  mentionTargets,
+  type MentionQuery,
+} from '@/lib/mentions'
+import type { Agent, Message, MessageAttachment } from '@/types/models'
 
 const EMOJIS = [
   '🙂', '😌', '😄', '😅', '😍', '😘', '🤍', '✨',
@@ -68,6 +76,8 @@ export default function MessagesPage() {
   const [mobileInfo, setMobileInfo] = useState(false)
   const [nearBottom, setNearBottom] = useState(true)
   const [showJump, setShowJump] = useState(false)
+  const [mention, setMention] = useState<MentionQuery | null>(null)
+  const [mentionIndex, setMentionIndex] = useState(0)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -182,6 +192,41 @@ export default function MessagesPage() {
     event.target.value = ''
   }
 
+  const agents: Agent[] = data?.agents ?? []
+  const targets = useMemo(
+    () => mentionTargets(data?.profiles ?? [], agents),
+    [data?.profiles, agents],
+  )
+  const suggestions = useMemo(() => {
+    if (!mention) return []
+    const q = mention.query
+    return targets
+      .filter((target) => !q || target.handle.startsWith(q) || target.name.toLowerCase().includes(q))
+      .slice(0, 6)
+  }, [mention, targets])
+
+  const agentById = (id: string | null | undefined) =>
+    id ? agents.find((agent) => agent.id === id) ?? null : null
+
+  const pickMention = (handle: string) => {
+    if (!mention) return
+    const next = applyMention(draft, mention, handle)
+    setDraft(next.text)
+    setMention(null)
+    setMentionIndex(0)
+    requestAnimationFrame(() => {
+      const node = inputRef.current
+      if (!node) return
+      node.focus()
+      node.setSelectionRange(next.caret, next.caret)
+    })
+  }
+
+  const syncMention = (value: string, caret: number) => {
+    setMention(mentionQueryAt(value, caret))
+    setMentionIndex(0)
+  }
+
   const send = async () => {
     if (!actions) return
     if (!draft.trim() && files.length === 0) return
@@ -207,6 +252,28 @@ export default function MessagesPage() {
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mention && suggestions.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setMentionIndex((index) => (index + 1) % suggestions.length)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setMentionIndex((index) => (index - 1 + suggestions.length) % suggestions.length)
+        return
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault()
+        pickMention(suggestions[mentionIndex].handle)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setMention(null)
+        return
+      }
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       void send()
@@ -297,7 +364,7 @@ export default function MessagesPage() {
 
         <div className="mt-auto rounded-[13px] border border-white/[0.06] bg-white/[0.02] px-3.5 py-3">
           <p className="text-[10px] leading-4 text-muted">
-            Messages are stored privately and synced in realtime. Only the two members of this workspace can read
+            Messages are stored privately and synced in realtime. Only the members of this workspace can read
             them.
           </p>
         </div>
@@ -400,7 +467,8 @@ export default function MessagesPage() {
           ) : (
             <div className="mx-auto max-w-[760px]">
               {conversationMessages.map((message) => {
-                const mine = message.senderId === viewer.id
+                const agent = agentById(message.agentId)
+                const mine = !agent && message.senderId === viewer.id
                 const author = data.profiles.find((p) => p.id === message.senderId)
                 const attachments = attachmentsFor(message.id)
                 const replied = message.replyToId
@@ -427,11 +495,20 @@ export default function MessagesPage() {
                       transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                       className={cn('group mb-2 flex gap-2.5', mine ? 'flex-row-reverse' : 'flex-row')}
                     >
-                      <Avatar profile={author} size={26} className="mt-auto" />
+                      {agent ? (
+                        <Avatar name={agent.name} size={26} className="mt-auto" />
+                      ) : (
+                        <Avatar profile={author} size={26} className="mt-auto" />
+                      )}
                       <div className={cn('flex max-w-[82%] flex-col sm:max-w-[74%]', mine ? 'items-end' : 'items-start')}>
                         {!mine && (
-                          <span className="mb-1 px-1 text-[9.5px] font-medium text-muted">
-                            {author?.displayName.split(' ')[0]}
+                          <span className="mb-1 flex items-center gap-1.5 px-1 text-[9.5px] font-medium text-muted">
+                            {agent ? agent.name : author?.displayName.split(' ')[0]}
+                            {agent && (
+                              <span className="flex items-center gap-0.5 rounded-full border border-white/[0.1] bg-white/[0.05] px-1.5 py-[1px] text-[8.5px] uppercase tracking-[0.08em] text-sub">
+                                <Bot className="h-2.5 w-2.5" /> agent
+                              </span>
+                            )}
                           </span>
                         )}
                         <div
@@ -454,7 +531,9 @@ export default function MessagesPage() {
                               )}
                             >
                               <span className="font-medium text-sub">
-                                {data.profiles.find((p) => p.id === replied.senderId)?.displayName.split(' ')[0]}
+                                {replied.agentId
+                                  ? agentById(replied.agentId)?.name ?? 'Agent'
+                                  : data.profiles.find((p) => p.id === replied.senderId)?.displayName.split(' ')[0]}
                               </span>
                               <span className="line-clamp-2 text-muted">{replied.body || 'Attachment'}</span>
                             </button>
@@ -463,7 +542,23 @@ export default function MessagesPage() {
                             <span className="text-[11.5px]">This message was deleted.</span>
                           ) : (
                             <>
-                              {message.body && <p className="whitespace-pre-wrap break-words">{message.body}</p>}
+                              {message.body && (
+                                <p className="whitespace-pre-wrap break-words">
+                                  {mentionParts(message.body, targets).map((part, index) =>
+                                    part.target ? (
+                                      <span
+                                        key={index}
+                                        className="rounded-[4px] bg-[rgba(var(--accent-rgb),0.16)] px-1 font-medium text-ink"
+                                        title={part.target.kind === 'agent' ? 'Agent' : 'Member'}
+                                      >
+                                        {part.text}
+                                      </span>
+                                    ) : (
+                                      <span key={index}>{part.text}</span>
+                                    ),
+                                  )}
+                                </p>
+                              )}
                               {attachments.length > 0 && (
                                 <div className={cn('mt-2 grid gap-1.5', attachments.length > 1 ? 'grid-cols-2' : 'grid-cols-1')}>
                                   {attachments.map((attachment) =>
@@ -603,7 +698,41 @@ export default function MessagesPage() {
 
         {/* Composer */}
         <div className="shrink-0 border-t border-white/[0.06] bg-black/15 p-3 sm:p-4">
-          <div className="mx-auto max-w-[760px]">
+          <div className="relative mx-auto max-w-[760px]">
+            <AnimatePresence>
+              {mention && suggestions.length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 4 }}
+                  className="absolute bottom-[calc(100%+6px)] left-0 z-30 w-[280px] overflow-hidden rounded-[13px] border border-white/[0.1] bg-[#14151C] p-1 shadow-modal"
+                >
+                  <p className="px-2 py-1.5 text-[9px] uppercase tracking-[0.1em] text-muted">Assign or mention</p>
+                  {suggestions.map((target, index) => (
+                    <button
+                      key={`${target.kind}-${target.id}`}
+                      onMouseDown={(event) => {
+                        event.preventDefault()
+                        pickMention(target.handle)
+                      }}
+                      className={cn(
+                        'flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left transition-colors',
+                        index === mentionIndex ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]',
+                      )}
+                    >
+                      {target.kind === 'agent' ? <Bot className="h-3.5 w-3.5 text-[var(--accent)]" /> : <Avatar name={target.name} size={18} />}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[11.5px] font-medium text-ink">@{target.handle}</span>
+                        <span className="block truncate text-[9.5px] text-muted">
+                          {target.name}
+                          {target.kind === 'agent' ? ' · agent' : ''}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
             <AnimatePresence>
               {(replyTo || editing) && (
                 <motion.div
@@ -616,7 +745,13 @@ export default function MessagesPage() {
                     {editing ? <Edit3 className="h-3 w-3 text-[var(--accent)]" /> : <Reply className="h-3 w-3 text-[var(--accent)]" />}
                     <div className="min-w-0 flex-1">
                       <p className="text-[9.5px] font-medium uppercase tracking-wide text-[var(--accent)]">
-                        {editing ? 'Editing message' : `Replying to ${data.profiles.find((p) => p.id === replyTo?.senderId)?.displayName.split(' ')[0]}`}
+                        {editing
+                          ? 'Editing message'
+                          : `Replying to ${
+                              replyTo?.agentId
+                                ? agentById(replyTo.agentId)?.name ?? 'Agent'
+                                : data.profiles.find((p) => p.id === replyTo?.senderId)?.displayName.split(' ')[0]
+                            }`}
                       </p>
                       <p className="truncate text-[10.5px] text-muted">{(editing ?? replyTo)?.body || 'Attachment'}</p>
                     </div>
@@ -661,8 +796,16 @@ export default function MessagesPage() {
                 value={draft}
                 onChange={(event) => {
                   setDraft(event.target.value)
+                  syncMention(event.target.value, event.target.selectionStart ?? event.target.value.length)
                   notifyTyping()
                 }}
+                onKeyUp={(event) => {
+                  if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') {
+                    const node = event.currentTarget
+                    syncMention(node.value, node.selectionStart ?? node.value.length)
+                  }
+                }}
+                onBlur={() => setMention(null)}
                 onKeyDown={onKeyDown}
                 rows={1}
                 placeholder={`Message ${partner?.displayName.split(' ')[0] ?? 'your partner'}…`}

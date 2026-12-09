@@ -6,6 +6,7 @@ import { Field, Input } from '@/components/ui/Field'
 import { Logo, Monogram } from '@/components/ui/Logo'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useWorkspace } from '@/features/workspace/WorkspaceProvider'
+import { invitationTokenProblem } from '@/lib/validation'
 
 export function Splash({ label = 'Opening your workspace…' }: { label?: string }) {
   return (
@@ -43,6 +44,11 @@ export function AccessPending() {
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     setError(null)
+    const issue = invitationTokenProblem(token)
+    if (issue) {
+      setError(issue)
+      return
+    }
     setLoading(true)
     const accepted = await acceptPendingInvite(token.trim())
     setLoading(false)

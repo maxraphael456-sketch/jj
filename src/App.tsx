@@ -23,6 +23,7 @@ const FilesPage = lazy(() => import('@/pages/Files'))
 const TasksPage = lazy(() => import('@/pages/Tasks'))
 const CalendarPage = lazy(() => import('@/pages/Calendar'))
 const SettingsPage = lazy(() => import('@/pages/Settings'))
+const SetupPage = lazy(() => import('@/pages/Setup'))
 
 function ScrollToTop() {
   const location = useLocation()
@@ -44,8 +45,9 @@ function RequireAuth() {
 }
 
 function WorkspaceGate() {
-  const { loading, error, accessDenied } = useWorkspace()
+  const { loading, error, accessDenied, setupRequired } = useWorkspace()
   if (loading) return <Splash />
+  if (setupRequired) return <SetupPage />
   if (accessDenied) return <AccessPending />
   if (error) return <WorkspaceError message={error} />
   return <Outlet />

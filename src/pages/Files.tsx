@@ -198,7 +198,7 @@ export default function FilesPage() {
 
   const openPreview = (file: SharedFile) => {
     if (!file.url) {
-      toast.error('This demo file has no stored content to preview.')
+      toast.error('This file has no stored content to preview.')
       return
     }
     setPreviewFile(file)

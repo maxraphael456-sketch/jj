@@ -7,7 +7,7 @@ import { Field, Input } from '@/components/ui/Field'
 import { useAuth } from '@/features/auth/AuthProvider'
 
 export default function ResetPasswordPage() {
-  const { status, updatePassword, mode } = useAuth()
+  const { status, updatePassword } = useAuth()
   const navigate = useNavigate()
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -51,11 +51,7 @@ export default function ResetPasswordPage() {
         Choose something only you know. Your partner will never see it.
       </p>
 
-      {mode === 'demo' ? (
-        <div className="mt-6 rounded-[14px] border border-warning/20 bg-warning/[0.06] p-4 text-[11.5px] leading-5 text-sub">
-          Password management is disabled in local demo mode. Configure Supabase to enable real accounts and recovery.
-        </div>
-      ) : done ? (
+      {done ? (
         <div className="mt-6 rounded-[16px] border border-success/20 bg-success/[0.06] p-5">
           <ShieldCheck className="mb-2 h-5 w-5 text-success" />
           <p className="text-[13px] font-medium text-ink">Password updated.</p>

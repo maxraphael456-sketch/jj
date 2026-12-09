@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import {
   AlertCircle,
   Bell,
+  Bot,
   Check,
   CheckCircle2,
   Copy,
@@ -12,10 +13,9 @@ import {
   LogOut,
   Monitor,
   Palette,
-  RotateCcw,
+  Trash2,
   ShieldCheck,
   Sparkles,
-  Trash2,
   UserRound,
   Users,
 } from 'lucide-react'
@@ -24,7 +24,8 @@ import { Avatar } from '@/components/ui/Avatar'
 import { Badge } from '@/components/ui/Badge'
 import { Button, IconButton } from '@/components/ui/Button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
-import { Field, Input, Switch, Textarea } from '@/components/ui/Field'
+import { Modal } from '@/components/ui/Modal'
+import { Field, Input, Select, Switch, Textarea } from '@/components/ui/Field'
 import { Progress } from '@/components/ui/Controls'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useWorkspace } from '@/features/workspace/WorkspaceProvider'
@@ -32,17 +33,19 @@ import { useActions } from '@/features/workspace/useActions'
 import { useToast } from '@/components/ui/Toast'
 import { fileToAvatarDataUrl } from '@/lib/image'
 import { ACCENTS } from '@/lib/constants'
-import { remove } from '@/lib/storage'
+import { AGENT_KIND_HINT, AGENT_KIND_LABEL, agentStatusFrom, normaliseHandle } from '@/lib/mentions'
+import { bridgeCommand } from '@/services/agents'
 import { cn, relativeTime } from '@/lib/utils'
-import type { Invitation, UserPreferences } from '@/types/models'
+import type { Agent, AgentKind, Invitation, UserPreferences } from '@/types/models'
 
-type Section = 'profile' | 'workspace' | 'appearance' | 'notifications' | 'github' | 'account'
+type Section = 'profile' | 'workspace' | 'appearance' | 'notifications' | 'agents' | 'github' | 'account'
 
 const SECTIONS: { id: Section; label: string; icon: typeof UserRound }[] = [
   { id: 'profile', label: 'Profile', icon: UserRound },
   { id: 'workspace', label: 'Workspace', icon: Users },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'agents', label: 'Agents', icon: Bot },
   { id: 'github', label: 'GitHub', icon: Github },
   { id: 'account', label: 'Account', icon: ShieldCheck },
 ]
@@ -57,11 +60,28 @@ const NOTIFICATION_LABELS: { key: keyof UserPreferences['notifications']; label:
 ]
 
 export default function SettingsPage() {
-  const { user, signOut, mode } = useAuth()
+  const { user, signOut } = useAuth()
   const { data, viewer, partner, profileById, refresh } = useWorkspace()
   const actions = useActions()
   const toast = useToast()
-  const [section, setSection] = useState<Section>('profile')
+  const [section, setSection] = useState<Section>(() => {
+    const requested = new URLSearchParams(window.location.search).get('section')
+    return SECTIONS.some((entry) => entry.id === requested) ? (requested as Section) : 'profile'
+  })
+
+  const agents: Agent[] = data?.agents ?? []
+  const [agentOpen, setAgentOpen] = useState(false)
+  const [agentName, setAgentName] = useState('')
+  const [agentHandle, setAgentHandle] = useState('')
+  const [agentKind, setAgentKind] = useState<AgentKind>('claude_code')
+  const [agentDescription, setAgentDescription] = useState('')
+  const [agentSaving, setAgentSaving] = useState(false)
+  const [agentError, setAgentError] = useState<string | null>(null)
+  const [agentToken, setAgentToken] = useState<{ agent: Agent; token: string } | null>(null)
+  const [tokenCopied, setTokenCopied] = useState(false)
+  const [agentBusy, setAgentBusy] = useState<string | null>(null)
+  const [agentToRemove, setAgentToRemove] = useState<Agent | null>(null)
+  const [removingAgent, setRemovingAgent] = useState(false)
 
   const [displayName, setDisplayName] = useState('')
   const [title, setTitle] = useState('')
@@ -82,7 +102,6 @@ export default function SettingsPage() {
   const [revokeLoading, setRevokeLoading] = useState(false)
 
   const [signOutOpen, setSignOutOpen] = useState(false)
-  const [resetOpen, setResetOpen] = useState(false)
 
   const preferences = viewer?.preferences
   const activeInvitations = (data?.invitations ?? []).filter((invitation) => invitation.status === 'pending')
@@ -181,6 +200,70 @@ export default function SettingsPage() {
   const density = preferences?.appearance.density ?? 'comfortable'
   const reduceMotion = preferences?.appearance.reduceMotion ?? false
 
+  const connectAgent = async () => {
+    if (!actions) return
+    setAgentError(null)
+    setAgentSaving(true)
+    try {
+      const created = await actions.createAgent({
+        name: agentName,
+        handle: agentHandle || agentName,
+        kind: agentKind,
+        description: agentDescription,
+      })
+      setAgentToken(created)
+      setAgentOpen(false)
+      setAgentName('')
+      setAgentHandle('')
+      setAgentDescription('')
+      toast.success('Agent connected', `@${created.agent.handle}`)
+    } catch (error) {
+      setAgentError(error instanceof Error ? error.message : 'Could not connect the agent.')
+    } finally {
+      setAgentSaving(false)
+    }
+  }
+
+  const rotateToken = async (agent: Agent) => {
+    if (!actions) return
+    setAgentBusy(agent.id)
+    try {
+      const token = await actions.rotateAgentToken(agent)
+      setAgentToken({ agent, token })
+      toast.success('Token rotated', 'The old one stops working now.')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not rotate the token.')
+    } finally {
+      setAgentBusy(null)
+    }
+  }
+
+  const revokeToken = async (agent: Agent) => {
+    if (!actions) return
+    setAgentBusy(agent.id)
+    try {
+      await actions.revokeAgentToken(agent)
+      toast.success('Token revoked', `@${agent.handle} can no longer poll.`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not revoke the token.')
+    } finally {
+      setAgentBusy(null)
+    }
+  }
+
+  const copyToken = async () => {
+    if (!agentToken) return
+    try {
+      await navigator.clipboard.writeText(agentToken.token)
+      setTokenCopied(true)
+      setTimeout(() => setTokenCopied(false), 2000)
+    } catch {
+      toast.error('Copy failed', 'Select the token and copy it manually.')
+    }
+  }
+
+  const endpoint = `${(import.meta.env.VITE_SUPABASE_URL ?? '').replace(/\/$/, '')}/functions/v1/agents`
+
   return (
     <div>
       <PageHeader
@@ -189,15 +272,6 @@ export default function SettingsPage() {
         description="Your profile, the workspace, how it looks, and the controls only the two of you have."
       />
 
-      {mode === 'demo' && (
-        <div className="mb-5 flex items-start gap-3 rounded-card border border-warning/20 bg-warning/[0.05] px-4 py-3">
-          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-          <p className="text-[11px] leading-5 text-sub">
-            <span className="font-medium text-ink">Local demo mode.</span> Changes are stored in this browser only. Configure
-            Supabase to sync the workspace between two real accounts.
-          </p>
-        </div>
-      )}
 
       <div className="grid gap-4 lg:grid-cols-[208px_1fr]">
         <nav className="flex gap-1 overflow-x-auto rounded-card glass p-1.5 no-scrollbar lg:flex-col lg:self-start">
@@ -359,9 +433,7 @@ export default function SettingsPage() {
                 <div className="mt-5 border-t border-white/[0.06] pt-4">
                   <h3 className="text-[11.5px] font-semibold text-ink">Invite the second account</h3>
                   <p className="mt-0.5 text-[10px] text-muted">
-                    {mode === 'demo'
-                      ? 'Demo members already exist. Real invitation tokens require the Supabase backend.'
-                      : 'Create a single-use token, then send the join link to your partner. No public registration exists.'}
+                    Create a single-use token, then send the join link to your partner. No public registration exists.
                   </p>
                   <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
                     <Input
@@ -369,7 +441,6 @@ export default function SettingsPage() {
                       onChange={(event) => setInviteEmail(event.target.value)}
                       placeholder="partner@example.com"
                       type="email"
-                      disabled={mode === 'demo'}
                       className="h-9 flex-1 text-[11.5px]"
                     />
                     <Button
@@ -377,7 +448,7 @@ export default function SettingsPage() {
                       variant="secondary"
                       onClick={() => void createInvite()}
                       loading={inviteSaving}
-                      disabled={mode === 'demo' || !inviteEmail.trim()}
+                      disabled={!inviteEmail.trim()}
                     >
                       Create invitation
                     </Button>
@@ -541,6 +612,89 @@ export default function SettingsPage() {
             </div>
           )}
 
+          {section === 'agents' && (
+            <div className="space-y-3">
+              <div className="rounded-card glass p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-[13px] font-semibold text-ink">Agents</h2>
+                    <p className="mt-0.5 max-w-[440px] text-[10.5px] leading-4 text-muted">
+                      Each member connects their own coding agents. An agent is a member with its own name and handle:
+                      it posts as itself and takes tasks assigned by mentioning it.
+                    </p>
+                  </div>
+                  <Button size="sm" variant="primary" icon={<Bot className="h-3 w-3" />} onClick={() => setAgentOpen(true)}>
+                    Connect agent
+                  </Button>
+                </div>
+
+                {agents.length === 0 ? (
+                  <div className="mt-4 rounded-[12px] border border-dashed border-white/[0.1] p-5 text-center">
+                    <Bot className="mx-auto h-5 w-5 text-muted" />
+                    <p className="mt-2 text-[11.5px] font-medium text-ink">No agents connected yet.</p>
+                    <p className="mx-auto mt-1 max-w-[400px] text-[10px] leading-4 text-muted">
+                      Connect Claude Code, Codex, OpenCode, Antigravity or any program that can poll a URL. You get a token
+                      once, then run one command on the machine where the agent lives.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-4 space-y-2">
+                    {agents.map((agent) => {
+                      const owner = profileById(agent.ownerId)
+                      const status = agentStatusFrom(agent.lastSeenAt)
+                      const mine = agent.ownerId === viewer.id
+                      return (
+                        <div key={agent.id} className="rounded-[12px] border border-white/[0.06] bg-white/[0.02] p-3">
+                          <div className="flex items-start gap-3">
+                            <Avatar name={agent.name} size={32} />
+                            <div className="min-w-0 flex-1">
+                              <p className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-medium text-ink">
+                                {agent.name}
+                                <span className="font-mono text-[10px] text-muted">@{agent.handle}</span>
+                                {mine && <span className="text-[9px] text-muted">(yours)</span>}
+                              </p>
+                              <p className="mt-0.5 truncate text-[9.5px] text-muted">
+                                {AGENT_KIND_LABEL[agent.kind]}
+                                {owner ? ` · connected by ${owner.displayName}` : ''}
+                                {agent.lastSeenAt ? ` · last seen ${relativeTime(agent.lastSeenAt)}` : ' · never polled'}
+                              </p>
+                            </div>
+                            <Badge tone={status === 'online' ? 'success' : status === 'idle' ? 'warning' : 'muted'} dot>
+                              {status}
+                            </Badge>
+                          </div>
+                          {mine && (
+                            <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-white/[0.05] pt-2.5">
+                              <Button size="sm" variant="ghost" loading={agentBusy === agent.id} onClick={() => void rotateToken(agent)} icon={<KeyRound className="h-3 w-3" />}>
+                                New token
+                              </Button>
+                              <Button size="sm" variant="ghost" loading={agentBusy === agent.id} onClick={() => void revokeToken(agent)} icon={<AlertCircle className="h-3 w-3" />}>
+                                Revoke token
+                              </Button>
+                              <Button size="sm" variant="ghost" onClick={() => setAgentToRemove(agent)} icon={<Trash2 className="h-3 w-3" />}>
+                                Remove
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-card glass p-5">
+                <h3 className="text-[12px] font-semibold text-ink">How assignment works</h3>
+                <ul className="mt-2 space-y-2 text-[10px] leading-4 text-muted">
+                  <li className="flex gap-2"><Check className="mt-0.5 h-3 w-3 shrink-0 text-success" /> Mention an agent in a task, for example "fix the login bug @claude", and the task is assigned to it.</li>
+                  <li className="flex gap-2"><Check className="mt-0.5 h-3 w-3 shrink-0 text-success" /> Mention it in a message and the mention lands in its next poll.</li>
+                  <li className="flex gap-2"><Check className="mt-0.5 h-3 w-3 shrink-0 text-success" /> Its replies appear in the conversation under its own name, marked as an agent.</li>
+                  <li className="flex gap-2"><Check className="mt-0.5 h-3 w-3 shrink-0 text-success" /> Tokens are stored hashed. Rotating one kills the previous bridge immediately.</li>
+                </ul>
+              </div>
+            </div>
+          )}
+
           {section === 'github' && (
             <div className="rounded-card glass p-5">
               <div className="flex items-start justify-between gap-3">
@@ -551,41 +705,43 @@ export default function SettingsPage() {
                 <Github className="h-4 w-4 text-muted" />
               </div>
 
-              {data.connections.length === 0 ? (
-                <div className="mt-4 rounded-[12px] border border-dashed border-white/[0.1] p-5 text-center">
-                  <Github className="mx-auto h-5 w-5 text-muted" />
-                  <p className="mt-2 text-[11.5px] font-medium text-ink">No account connected.</p>
-                  <p className="mx-auto mt-1 max-w-[380px] text-[10px] leading-4 text-muted">
-                    {mode === 'demo'
-                      ? 'GitHub requires the Supabase backend and the github edge function.'
-                      : 'Connect a GitHub account to browse repositories and link them to projects.'}
-                  </p>
-                  <Button size="sm" variant="secondary" className="mt-3" onClick={() => (window.location.href = '/github')} icon={<Github className="h-3 w-3" />}>
-                    Open GitHub integration
-                  </Button>
-                </div>
-              ) : (
-                <div className="mt-4 space-y-2">
-                  {data.connections.map((connection) => {
-                    const profile = profileById(connection.userId)
-                    return (
-                      <div key={connection.id} className="flex items-center gap-3 rounded-[12px] border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
-                        <Avatar src={connection.avatarUrl} name={connection.githubUsername} size={32} />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-[11.5px] font-medium text-ink">@{connection.githubUsername}</p>
-                          <p className="truncate text-[9.5px] text-muted">
-                            {profile ? `${profile.displayName} · ` : ''}{connection.scopes.join(', ') || 'default scopes'}
-                          </p>
-                        </div>
-                        <Badge tone="success" dot>Active</Badge>
-                      </div>
-                    )
-                  })}
-                  <Link to="/github" className="mt-2 inline-flex items-center gap-1 text-[10.5px] text-sub hover:text-ink">
-                    Manage repositories →
-                  </Link>
-                </div>
+              {data.connections.length === 0 && (
+                <p className="mt-3 rounded-[12px] border border-dashed border-white/[0.1] px-4 py-3 text-[10px] leading-4 text-muted">
+                  Neither account is connected yet. Each member connects their own GitHub account from the GitHub page,
+                  and repositories from both appear in the workspace.
+                </p>
               )}
+
+              <div className="mt-4 space-y-2">
+                {data.members.map((member) => {
+                  const profile = profileById(member.userId)
+                  const connection = data.connections.find((entry) => entry.userId === member.userId) ?? null
+                  return (
+                    <div key={member.id} className="flex items-center gap-3 rounded-[12px] border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
+                      <Avatar
+                        src={connection?.avatarUrl ?? profile?.avatarUrl ?? null}
+                        name={connection?.githubUsername ?? profile?.displayName ?? 'Member'}
+                        size={32}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[11.5px] font-medium text-ink">
+                          {profile?.displayName ?? 'Member'}
+                          {member.userId === viewer.id && <span className="ml-1.5 text-[9.5px] font-normal text-muted">(you)</span>}
+                        </p>
+                        <p className="truncate text-[9.5px] text-muted">
+                          {connection
+                            ? `@${connection.githubUsername} · ${connection.scopes.join(', ') || 'default scopes'}`
+                            : 'No GitHub account connected'}
+                        </p>
+                      </div>
+                      {connection ? <Badge tone="success" dot>Active</Badge> : <Badge tone="muted">Not connected</Badge>}
+                    </div>
+                  )
+                })}
+                <Link to="/github" className="mt-2 inline-flex items-center gap-1 text-[10.5px] text-sub hover:text-ink">
+                  Manage repositories →
+                </Link>
+              </div>
             </div>
           )}
 
@@ -600,45 +756,25 @@ export default function SettingsPage() {
                       <p className="text-[10px] uppercase tracking-[0.1em] text-muted">Signed in as</p>
                       <p className="mt-0.5 text-[11.5px] text-ink">{user?.email ?? viewer.email}</p>
                     </div>
-                    <Badge tone="muted">{mode}</Badge>
+                    <Badge tone="muted">Verified</Badge>
                   </div>
                   <div className="flex items-center justify-between rounded-[11px] border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
                     <div>
                       <p className="text-[10px] uppercase tracking-[0.1em] text-muted">Workspace</p>
                       <p className="mt-0.5 text-[11.5px] text-ink">{data.workspace.name}</p>
                     </div>
-                    <span className="text-[9.5px] text-muted">2 seats</span>
+                    <span className="text-[9.5px] text-muted">{data.members.length} of 2 seats</span>
                   </div>
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2 border-t border-white/[0.06] pt-4">
                   <Button variant="secondary" icon={<LogOut className="h-3.5 w-3.5" />} onClick={() => setSignOutOpen(true)}>
                     Sign out
                   </Button>
-                  {mode === 'cloud' && (
-                    <Link to="/reset-password">
-                      <Button variant="ghost" icon={<KeyRound className="h-3.5 w-3.5" />}>Change password</Button>
-                    </Link>
-                  )}
+                  <Link to="/reset-password">
+                    <Button variant="ghost" icon={<KeyRound className="h-3.5 w-3.5" />}>Change password</Button>
+                  </Link>
                 </div>
               </div>
-
-              {mode === 'demo' && (
-                <div className="rounded-card border border-warning/20 bg-warning/[0.04] p-5">
-                  <div className="flex items-start gap-3">
-                    <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                    <div>
-                      <h2 className="text-[12.5px] font-semibold text-ink">Local demo data</h2>
-                      <p className="mt-1 max-w-[560px] text-[10.5px] leading-5 text-sub">
-                        Everything in demo mode lives in this browser. Resetting restores the original seeded workspace and
-                        clears any local changes.
-                      </p>
-                      <Button size="sm" variant="danger" className="mt-3" icon={<Trash2 className="h-3 w-3" />} onClick={() => setResetOpen(true)}>
-                        Reset demo data
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              )}
 
               <div className="rounded-card glass p-5">
                 <h2 className="text-[12.5px] font-semibold text-ink">Privacy</h2>
@@ -665,16 +801,123 @@ export default function SettingsPage() {
         }}
       />
 
+
+      <Modal
+        open={agentOpen}
+        onClose={() => {
+          setAgentOpen(false)
+          setAgentError(null)
+        }}
+        title="Connect an agent"
+        description="The agent gets its own name and handle in this workspace. You receive its bridge token once."
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setAgentOpen(false)}>Cancel</Button>
+            <Button variant="primary" loading={agentSaving} disabled={agentName.trim().length < 2} onClick={() => void connectAgent()}>
+              Connect agent
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <Field label="Name" htmlFor="agent-name">
+            <Input
+              id="agent-name"
+              value={agentName}
+              onChange={(event) => {
+                setAgentName(event.target.value)
+                if (!agentHandle) setAgentHandle(normaliseHandle(event.target.value))
+              }}
+              placeholder="Claude"
+            />
+          </Field>
+          <Field label="Handle" htmlFor="agent-handle" hint="How you mention it. Letters, numbers, dash.">
+            <Input
+              id="agent-handle"
+              value={agentHandle}
+              onChange={(event) => setAgentHandle(normaliseHandle(event.target.value))}
+              placeholder="claude"
+              className="font-mono"
+            />
+          </Field>
+          <Field label="Agent" htmlFor="agent-kind" hint={AGENT_KIND_HINT[agentKind]}>
+            <Select id="agent-kind" value={agentKind} onChange={(event) => setAgentKind(event.target.value as AgentKind)}>
+              {(Object.keys(AGENT_KIND_LABEL) as AgentKind[]).map((kind) => (
+                <option key={kind} value={kind}>{AGENT_KIND_LABEL[kind]}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="What it is for" htmlFor="agent-description">
+            <Textarea
+              id="agent-description"
+              value={agentDescription}
+              onChange={(event) => setAgentDescription(event.target.value)}
+              rows={2}
+              placeholder="Runs the Android build and opens PRs."
+            />
+          </Field>
+          {agentError && (
+            <div className="flex items-start gap-2 rounded-[11px] border border-danger/25 bg-danger/[0.08] px-3 py-2.5 text-[11px] leading-5 text-danger">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              {agentError}
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(agentToken)}
+        onClose={() => setAgentToken(null)}
+        title="Bridge token"
+        description="Copy it now. It is stored hashed and cannot be shown again; rotate it if you lose it."
+        footer={
+          <div className="flex justify-end">
+            <Button variant="primary" onClick={() => setAgentToken(null)}>Done</Button>
+          </div>
+        }
+      >
+        {agentToken && (
+          <div className="space-y-3">
+            <div className="rounded-[11px] border border-white/[0.08] bg-black/25 p-3">
+              <p className="text-[9px] tracking-[0.1em] text-muted">Token for <span className="font-mono">@{agentToken.agent.handle}</span></p>
+              <p className="mt-1 break-all font-mono text-[11px] text-ink">{agentToken.token}</p>
+            </div>
+            <Button size="sm" variant="secondary" icon={tokenCopied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} onClick={() => void copyToken()}>
+              {tokenCopied ? 'Copied' : 'Copy token'}
+            </Button>
+            <div className="rounded-[11px] border border-white/[0.07] bg-white/[0.02] p-3">
+              <p className="text-[10px] font-medium text-sub">Run this where the agent lives</p>
+              <p className="mt-1 break-all font-mono text-[10px] leading-4 text-muted">
+                {bridgeCommand(agentToken.agent, agentToken.token, endpoint)}
+              </p>
+              <p className="mt-2 text-[9.5px] leading-4 text-muted">
+                It polls for tasks assigned to @{agentToken.agent.handle}, hands each one to the local CLI, and posts the
+                result back as the agent.
+              </p>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <ConfirmDialog
-        open={resetOpen}
-        onClose={() => setResetOpen(false)}
-        title="Reset all local demo data?"
-        description="This cannot be undone. Messages, tasks, projects and files you created in the demo will be cleared."
-        confirmLabel="Reset demo"
+        open={Boolean(agentToRemove)}
+        onClose={() => setAgentToRemove(null)}
+        title={agentToRemove ? `Remove @${agentToRemove.handle}?` : 'Remove agent?'}
+        description="Its token stops working and its handle is freed. Messages it already sent stay in the conversation."
+        confirmLabel="Remove agent"
+        loading={removingAgent}
         onConfirm={async () => {
-          remove('jj.demo.workspace.v1')
-          remove('jj.demo.session.v1')
-          window.location.href = '/login'
+          if (!actions || !agentToRemove) return
+          setRemovingAgent(true)
+          try {
+            await actions.deleteAgent(agentToRemove)
+            toast.success('Agent removed')
+            setAgentToRemove(null)
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Could not remove the agent.')
+          } finally {
+            setRemovingAgent(false)
+          }
         }}
       />
 

@@ -16,7 +16,9 @@ export interface PresenceChannel {
 }
 
 export interface DataAdapter {
-  mode: 'cloud' | 'demo'
+  mode: 'cloud'
+  /** Creates the workspace for the first account on a fresh deployment. */
+  claimWorkspace: (name: string, tagline: string) => Promise<string>
   load: (userId: string) => Promise<WorkspaceData>
   insert: (collection: CollectionName, values: Record<string, unknown>) => Promise<Record<string, unknown>>
   update: (
@@ -40,6 +42,7 @@ export interface DataAdapter {
     onChange: (userId: string, online: boolean) => void,
   ) => PresenceChannel
   invokeGithub: <T>(action: string, payload?: Record<string, unknown>) => Promise<T>
+  invokeAgents: <T>(action: string, payload?: Record<string, unknown>) => Promise<T>
 }
 
 export class WorkspaceAccessError extends Error {

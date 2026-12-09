@@ -41,6 +41,7 @@ import {
   TASK_STATUSES,
 } from '@/lib/constants'
 import { cn, formatDate, friendlyDueDate, isOverdue, relativeTime } from '@/lib/utils'
+import { assigneeValue, parseAssigneeValue, assigneeView } from '@/lib/assignee'
 import type { Task, TaskPriority, TaskStatus } from '@/types/models'
 
 type View = 'board' | 'list'
@@ -55,6 +56,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
 
 export default function TasksPage() {
   const { data, viewer, partner, profileById } = useWorkspace()
+  const agents = data?.agents ?? []
   const actions = useActions()
   const toast = useToast()
   const [params, setParams] = useSearchParams()
@@ -245,7 +247,7 @@ export default function TasksPage() {
                   <AnimatePresence initial={false}>
                     {list.map((task) => {
                       const project = data?.projects.find((entry) => entry.id === task.projectId)
-                      const assignee = profileById(task.assigneeId)
+                      const assignee = assigneeView(task, profileById, agents)
                       const subtasks = taskSubtasks(task.id)
                       const completedSubtasks = subtasks.filter((subtask) => subtask.completed).length
                       return (
@@ -294,7 +296,7 @@ export default function TasksPage() {
                             )}
                           </div>
                           <div className="mt-2.5 flex items-center justify-between border-t border-white/[0.05] pt-2">
-                            {assignee ? <Avatar profile={assignee} size={19} /> : (
+                            {assignee ? <Avatar profile={assignee.profile} name={assignee.name} size={19} /> : (
                               <span className="flex h-[19px] w-[19px] items-center justify-center rounded-full border border-dashed border-white/[0.14] text-muted">
                                 <UserRound className="h-2.5 w-2.5" />
                               </span>
@@ -330,7 +332,7 @@ export default function TasksPage() {
           </div>
           {filtered.map((task) => {
             const project = data?.projects.find((entry) => entry.id === task.projectId)
-            const assignee = profileById(task.assigneeId)
+            const assignee = assigneeView(task, profileById, agents)
             return (
               <div
                 key={task.id}
@@ -362,7 +364,7 @@ export default function TasksPage() {
                   ) : '—'}
                 </span>
                 <span className="hidden items-center gap-1.5 md:flex">
-                  {assignee ? <><Avatar profile={assignee} size={18} /><span className="truncate text-[10px] text-muted">{assignee.displayName.split(' ')[0]}</span></> : <span className="text-[10px] text-muted">Unassigned</span>}
+                  {assignee ? <><Avatar profile={assignee.profile} name={assignee.name} size={18} /><span className="truncate text-[10px] text-muted">{assignee.name.split(' ')[0]}</span></> : <span className="text-[10px] text-muted">Unassigned</span>}
                 </span>
                 <span className={cn('hidden text-[10px] md:block', isOverdue(task.dueDate) ? 'text-danger' : 'text-muted')}>{friendlyDueDate(task.dueDate)}</span>
                 <span className="hidden md:block"><Badge tone={PRIORITY_TONE[task.priority]}>{PRIORITY_LABEL[task.priority]}</Badge></span>
@@ -447,9 +449,18 @@ export default function TasksPage() {
               </div>
               <div>
                 <p className="mb-1.5 text-[10px] font-medium text-muted">Assignee</p>
-                <Select value={selected.assigneeId ?? ''} onChange={(event) => void updateSelected({ assigneeId: event.target.value || null })} className="h-9 text-[11.5px]">
+                <Select
+                  value={assigneeValue(selected)}
+                  onChange={(event) => void updateSelected(parseAssigneeValue(event.target.value))}
+                  className="h-9 text-[11.5px]"
+                >
                   <option value="">Unassigned</option>
                   {[viewer, partner].filter(Boolean).map((profile) => <option key={profile!.id} value={profile!.id}>{profile!.displayName}</option>)}
+                  {agents.length > 0 && (
+                    <optgroup label="Agents">
+                      {agents.map((agent) => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name} (@{agent.handle})</option>)}
+                    </optgroup>
+                  )}
                 </Select>
               </div>
               <div>

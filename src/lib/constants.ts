@@ -86,6 +86,7 @@ export const NOTIFICATION_ICON_TYPE: Record<NotificationType, string> = {
   github: 'github',
   calendar: 'calendar',
   snippet: 'code',
+  agent: 'agent',
 }
 
 export const MAX_FILE_SIZE = 25 * 1024 * 1024 // 25 MB

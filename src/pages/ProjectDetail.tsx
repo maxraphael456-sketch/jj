@@ -43,6 +43,7 @@ import { TaskFormModal } from '@/components/tasks/TaskFormModal'
 import { useWorkspace } from '@/features/workspace/WorkspaceProvider'
 import { useActions } from '@/features/workspace/useActions'
 import { useToast } from '@/components/ui/Toast'
+import { assigneeView } from '@/lib/assignee'
 import {
   PRIORITY_LABEL,
   PRIORITY_TONE,
@@ -68,6 +69,7 @@ const TABS: { value: Tab; label: string; icon: typeof FolderKanban }[] = [
 export default function ProjectDetailPage() {
   const { projectId } = useParams<{ projectId: string }>()
   const { data, viewer, partner, profileById } = useWorkspace()
+  const agents = data?.agents ?? []
   const actions = useActions()
   const toast = useToast()
   const navigate = useNavigate()
@@ -409,13 +411,13 @@ export default function ProjectDetailPage() {
               </div>
               <div className="space-y-1">
                 {projectTasks.filter((task) => task.status !== 'done').slice(0, 5).map((task) => {
-                  const assignee = profileById(task.assigneeId)
+                  const assignee = assigneeView(task, profileById, agents)
                   return (
                     <div key={task.id} className="flex items-center gap-2.5 rounded-[9px] px-2 py-1.5 hover:bg-white/[0.03]">
                       <Circle className="h-3.5 w-3.5 shrink-0 text-muted" />
                       <span className="min-w-0 flex-1 truncate text-[11.5px] text-sub">{task.title}</span>
                       <Badge tone={PRIORITY_TONE[task.priority]}>{PRIORITY_LABEL[task.priority]}</Badge>
-                      {assignee && <Avatar profile={assignee} size={19} />}
+                      {assignee && <Avatar profile={assignee.profile} name={assignee.name} size={19} />}
                     </div>
                   )
                 })}
@@ -559,7 +561,7 @@ export default function ProjectDetailPage() {
                     </div>
                     <div className="space-y-1.5">
                       {list.map((task) => {
-                        const assignee = profileById(task.assigneeId)
+                        const assignee = assigneeView(task, profileById, agents)
                         return (
                           <button
                             key={task.id}
@@ -573,7 +575,7 @@ export default function ProjectDetailPage() {
                             )}
                             <span className={cn('min-w-0 flex-1 truncate text-[11px]', task.status === 'done' ? 'text-muted line-through' : 'text-sub')}>{task.title}</span>
                             <Badge tone={PRIORITY_TONE[task.priority]}>{PRIORITY_LABEL[task.priority]}</Badge>
-                            {assignee && <Avatar profile={assignee} size={18} />}
+                            {assignee && <Avatar profile={assignee.profile} name={assignee.name} size={18} />}
                           </button>
                         )
                       })}

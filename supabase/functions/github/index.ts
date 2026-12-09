@@ -2,11 +2,17 @@
 // J&J · GitHub edge function
 //
 // Actions:
+//   status         -> whether OAuth is configured and an account is connected
 //   oauth-url      -> returns the GitHub authorization URL + signed state
 //   oauth-exchange -> exchanges the code, stores the token server-side
+//   token-connect  -> stores a personal access token supplied by the member
 //   repos          -> lists repositories visible to the connected token
 //   repo-detail    -> live metadata, README, tree, commits, PRs, issues
 //   disconnect     -> revokes and deletes the stored token
+//
+// OAuth needs GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET. Without them the app
+// falls back to `token-connect`, so the integration works on a deployment that
+// has no OAuth app. Either way the token lives only in github_tokens.
 //
 // Secrets required:
 //   SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY,
@@ -23,9 +29,10 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-const CLIENT_ID = Deno.env.get('GITHUB_CLIENT_ID')!
-const CLIENT_SECRET = Deno.env.get('GITHUB_CLIENT_SECRET')!
+const CLIENT_ID = Deno.env.get('GITHUB_CLIENT_ID') ?? ''
+const CLIENT_SECRET = Deno.env.get('GITHUB_CLIENT_SECRET') ?? ''
 const STATE_SECRET = Deno.env.get('GITHUB_STATE_SECRET') ?? CLIENT_SECRET
+const OAUTH_CONFIGURED = Boolean(CLIENT_ID && CLIENT_SECRET)
 const APP_URL = Deno.env.get('APP_URL') ?? ''
 const REDIRECT_OVERRIDE = Deno.env.get('GITHUB_REDIRECT_URL') ?? ''
 
@@ -160,6 +167,32 @@ async function getToken(admin: ReturnType<typeof adminClient>, userId: string) {
   return data as { access_token: string; scopes: string[]; github_username: string }
 }
 
+/**
+ * GitHub is connected per member. The caller may read the other member's
+ * repositories, but only if both are in the same workspace: the request is
+ * checked against workspace_members before their token is used.
+ */
+async function tokenFor(
+  admin: ReturnType<typeof adminClient>,
+  requesterId: string,
+  ownerId: unknown,
+): Promise<{ access_token: string; scopes: string[]; github_username: string }> {
+  const requested = typeof ownerId === 'string' && ownerId ? ownerId : requesterId
+  if (requested === requesterId) return getToken(admin, requesterId)
+
+  const mine = await workspaceFor(admin, requesterId)
+  const { data: theirs, error } = await admin
+    .from('workspace_members')
+    .select('workspace_id')
+    .eq('user_id', requested)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  if (!theirs?.workspace_id || theirs.workspace_id !== mine) {
+    throw new Error('That GitHub account belongs to someone outside this workspace.')
+  }
+  return getToken(admin, requested)
+}
+
 async function workspaceFor(admin: ReturnType<typeof adminClient>, userId: string) {
   const { data, error } = await admin
     .from('workspace_members')
@@ -189,6 +222,51 @@ function mapRepo(repo: Record<string, unknown>) {
   }
 }
 
+interface GithubProfile {
+  id: number
+  login: string
+  avatar_url?: string
+  name?: string
+}
+
+async function storeConnection(
+  admin: ReturnType<typeof adminClient>,
+  userId: string,
+  accessToken: string,
+  scopes: string[],
+  profile: GithubProfile,
+) {
+  const workspaceId = await workspaceFor(admin, userId)
+  const now = new Date().toISOString()
+
+  const { error: tokenError } = await admin.from('github_tokens').upsert(
+    {
+      user_id: userId,
+      access_token: accessToken,
+      scopes,
+      github_username: profile.login,
+      updated_at: now,
+    },
+    { onConflict: 'user_id' },
+  )
+  if (tokenError) throw new Error(tokenError.message)
+
+  const { error: connectionError } = await admin.from('github_connections').upsert(
+    {
+      workspace_id: workspaceId,
+      user_id: userId,
+      github_username: profile.login,
+      avatar_url: profile.avatar_url ?? null,
+      scopes,
+      connected_at: now,
+    },
+    { onConflict: 'workspace_id,user_id' },
+  )
+  if (connectionError) throw new Error(connectionError.message)
+
+  return profile.login
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders() })
@@ -203,7 +281,39 @@ Deno.serve(async (req) => {
     const payload = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const action = String(payload.action ?? '')
 
+    if (action === 'status') {
+      const { data: stored } = await admin
+        .from('github_tokens')
+        .select('github_username')
+        .eq('user_id', user.id)
+        .maybeSingle()
+      return json({
+        oauthConfigured: OAUTH_CONFIGURED,
+        connected: Boolean(stored?.github_username),
+        username: stored?.github_username ?? null,
+        userId: user.id,
+      })
+    }
+
+    if (action === 'token-connect') {
+      const raw = typeof payload.token === 'string' ? payload.token.trim() : ''
+      if (!raw) return fail('Paste a GitHub token first.')
+      if (!/^(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})$/.test(raw)) {
+        return fail('That does not look like a GitHub token. Classic tokens start with ghp_ and fine-grained tokens with github_pat_.')
+      }
+
+      const profileResponse = await github('/user', raw)
+      const profile = (await profileResponse.json()) as GithubProfile
+      const granted = profileResponse.headers.get('x-oauth-scopes') ?? ''
+      const scopes = granted.split(/[,\s]+/).filter(Boolean)
+      const username = await storeConnection(admin, user.id, raw, scopes, profile)
+      return json({ ok: true, username, scopes })
+    }
+
     if (action === 'oauth-url') {
+      if (!OAUTH_CONFIGURED) {
+        return fail('GitHub OAuth is not configured on this deployment. Connect with a personal access token instead.', 400)
+      }
       const redirectUri = redirectUriFrom(payload)
       const state = await createState(user.id)
       const url = new URL('https://github.com/login/oauth/authorize')
@@ -245,59 +355,27 @@ Deno.serve(async (req) => {
       }
 
       const profileResponse = await github('/user', tokenBody.access_token)
-      const profile = (await profileResponse.json()) as {
-        id: number
-        login: string
-        avatar_url?: string
-        name?: string
-      }
+      const profile = (await profileResponse.json()) as GithubProfile
 
-      const workspaceId = await workspaceFor(admin, user.id)
       const scopes = (tokenBody.scope ?? SCOPES).split(/[,\s]+/).filter(Boolean)
-      const now = new Date().toISOString()
-
-      const { error: tokenError } = await admin.from('github_tokens').upsert(
-        {
-          user_id: user.id,
-          access_token: tokenBody.access_token,
-          scopes,
-          github_username: profile.login,
-          updated_at: now,
-        },
-        { onConflict: 'user_id' },
-      )
-      if (tokenError) return fail(tokenError.message, 500)
-
-      const { error: connectionError } = await admin.from('github_connections').upsert(
-        {
-          workspace_id: workspaceId,
-          user_id: user.id,
-          github_username: profile.login,
-          avatar_url: profile.avatar_url ?? null,
-          scopes,
-          connected_at: now,
-        },
-        { onConflict: 'workspace_id,user_id' },
-      )
-      if (connectionError) return fail(connectionError.message, 500)
-
-      return json({ ok: true, username: profile.login })
+      const username = await storeConnection(admin, user.id, tokenBody.access_token, scopes, profile)
+      return json({ ok: true, username })
     }
 
     if (action === 'repos') {
-      const token = await getToken(admin, user.id)
+      const token = await tokenFor(admin, user.id, payload.ownerId)
       const response = await github(
         '/user/repos?per_page=100&sort=pushed&direction=desc&affiliation=owner,collaborator,organization_member',
         token.access_token,
       )
       const repos = (await response.json()) as Record<string, unknown>[]
-      return json({ repos: repos.map(mapRepo) })
+      return json({ repos: repos.map(mapRepo), username: token.github_username })
     }
 
     if (action === 'repo-detail') {
       const fullName = typeof payload.fullName === 'string' ? payload.fullName : ''
       if (!/^[\w.-]+\/[\w.-]+$/.test(fullName)) return fail('A valid owner/repository name is required.')
-      const token = await getToken(admin, user.id)
+      const token = await tokenFor(admin, user.id, payload.ownerId)
 
       const repoResponse = await github(`/repos/${fullName}`, token.access_token)
       const repo = (await repoResponse.json()) as Record<string, unknown>
@@ -428,7 +506,7 @@ Deno.serve(async (req) => {
         .eq('user_id', user.id)
         .maybeSingle()
 
-      if (stored?.access_token) {
+      if (stored?.access_token && OAUTH_CONFIGURED) {
         try {
           await fetch(`https://api.github.com/applications/${CLIENT_ID}/token`, {
             method: 'DELETE',

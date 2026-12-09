@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   AtSign,
   Bell,
+  Bot,
   Calendar,
   CheckCheck,
   CheckSquare2,
@@ -28,6 +29,7 @@ const icons = {
   github: Github,
   calendar: Calendar,
   snippet: Code2,
+  agent: Bot,
 }
 
 function routeFor(notification: AppNotification): string {
@@ -47,6 +49,8 @@ function routeFor(notification: AppNotification): string {
       return '/github'
     case 'calendar':
       return '/calendar'
+    case 'agent':
+      return '/messages'
     case 'snippet':
       return '/studio'
     default:

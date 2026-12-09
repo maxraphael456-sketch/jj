@@ -9,7 +9,9 @@ import * as files from '@/services/files'
 import * as workspaceService from '@/services/workspace'
 import * as notifications from '@/services/notifications'
 import * as github from '@/services/github'
-import type { Task } from '@/types/models'
+import * as agents from '@/services/agents'
+import type { Agent, Task } from '@/types/models'
+import { assigneeAgentFromMentions } from '@/lib/mentions'
 
 export function useActions() {
   const { data, viewer, partner, refresh } = useWorkspace()
@@ -30,6 +32,14 @@ export function useActions() {
   return useMemo(() => {
     if (!ctx) return null
     const tasksList: Task[] = data?.tasks ?? []
+    const agentList: Agent[] = data?.agents ?? []
+    /** An @mention of an agent in the title or description assigns the task. */
+    const withMentionAssignment = <T extends { title?: string; description?: string; assigneeAgentId?: string | null; assigneeId?: string | null }>(input: T): T => {
+      if (input.assigneeAgentId) return input
+      const mentioned = assigneeAgentFromMentions(`${input.title ?? ''} ${input.description ?? ''}`, agentList)
+      if (!mentioned) return input
+      return { ...input, assigneeAgentId: mentioned, assigneeId: null }
+    }
     return {
       sendMessage: (input: Parameters<typeof messaging.sendMessage>[1]) =>
         messaging.sendMessage(ctx, input),
@@ -38,9 +48,9 @@ export function useActions() {
       markConversationRead: (messages: Parameters<typeof messaging.markConversationRead>[1]) =>
         messaging.markConversationRead(ctx, messages),
       createTask: (input: Parameters<typeof tasks.createTask>[1]) =>
-        tasks.createTask(ctx, input, tasksList),
+        tasks.createTask(ctx, withMentionAssignment(input), tasksList),
       updateTask: (task: Task, patch: Parameters<typeof tasks.updateTask>[2]) =>
-        tasks.updateTask(ctx, task, patch),
+        tasks.updateTask(ctx, task, withMentionAssignment(patch)),
       deleteTask: (id: string) => tasks.deleteTask(ctx, id),
       addSubtask: (taskId: string, title: string) =>
         tasks.addSubtask(ctx, taskId, title, data?.subtasks ?? []),
@@ -94,6 +104,8 @@ export function useActions() {
         notifications.markNotificationRead(ctx, notification),
       markAllNotificationsRead: () => notifications.markAllNotificationsRead(ctx),
       dismissNotification: (id: string) => notifications.dismissNotification(ctx, id),
+      githubStatus: github.githubStatus,
+      connectGithubToken: (token: string) => github.connectGithubToken(ctx, token),
       startGithubOAuth: github.startGithubOAuth,
       completeGithubOAuth: github.completeGithubOAuth,
       listGithubRepos: github.listGithubRepos,
@@ -102,6 +114,16 @@ export function useActions() {
         github.addRepository(ctx, repo, data?.repositories ?? []),
       removeRepository: (repo: Parameters<typeof github.removeRepository>[1]) =>
         github.removeRepository(ctx, repo),
+      createAgent: (input: Parameters<typeof agents.createAgent>[1]) =>
+        agents.createAgent(ctx, input),
+      rotateAgentToken: (agent: Parameters<typeof agents.rotateAgentToken>[1]) =>
+        agents.rotateAgentToken(ctx, agent),
+      revokeAgentToken: (agent: Parameters<typeof agents.revokeAgentToken>[1]) =>
+        agents.revokeAgentToken(ctx, agent),
+      updateAgent: (agent: Parameters<typeof agents.updateAgent>[1], patch: Parameters<typeof agents.updateAgent>[2]) =>
+        agents.updateAgent(ctx, agent, patch),
+      deleteAgent: (agent: Parameters<typeof agents.deleteAgent>[1]) => agents.deleteAgent(ctx, agent),
+      listAgentTokens: agents.listAgentTokens,
       disconnectGithub: () => {
         const connection = data?.connections.find((c) => c.userId === ctx.userId) ?? null
         return github.disconnectGithub(ctx, connection?.id ?? null)

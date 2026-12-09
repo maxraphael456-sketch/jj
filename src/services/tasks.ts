@@ -10,6 +10,8 @@ export interface TaskInput {
   status?: TaskStatus
   priority?: TaskPriority
   assigneeId?: string | null
+  /** Set when a task is assigned to a connected agent, usually by @mention. */
+  assigneeAgentId?: string | null
   dueDate?: string | null
 }
 
@@ -37,6 +39,7 @@ export async function createTask(
     status: input.status ?? 'todo',
     priority: input.priority ?? 'medium',
     assigneeId: input.assigneeId ?? null,
+    assigneeAgentId: input.assigneeAgentId ?? null,
     dueDate: input.dueDate ?? null,
     position,
     createdBy: ctx.userId,
